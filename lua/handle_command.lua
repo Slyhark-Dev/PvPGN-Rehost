@@ -34,6 +34,7 @@ local lua_command_table = {
         ["/dllist"] = command_dllist,
         ["/redirect"] = command_redirect,
         ["/botimmunity"] = command_botimmunity,
+        ["/rankfix"] = function(account, text) return command_rankfix(account, text) end,
     },
 }
 

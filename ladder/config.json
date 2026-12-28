@@ -13,7 +13,7 @@
         "timeout": 5.0
     },
     "watch": {
-        "replay_folder": "C:\\PVPGN\\main\\replays",
+        "replay_folder": "C:\\PVPGN\\replays",
         "workers": 3,
         "parse_timeout_seconds": 30,
         "processed_log": "processed_replays.json",

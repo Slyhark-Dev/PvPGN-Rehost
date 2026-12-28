@@ -14,6 +14,7 @@ local UPLOAD_MONITOR = {
     last_check     = 0,
     check_interval = 3,
     timeout_exit   = 30,  -- segundos para salir del lobby tras upload exitoso
+    validation_window = 15,  -- margen para que aparezca el lobby del bot
 }
 
 -- ============================================================================
@@ -185,12 +186,21 @@ local function cleanup_expired_holds()
                     "Tiempo para salir expirado. Rehost por upload cancelado.")
                 table.insert(expired, hostName)
             end
-        elseif holdData.status == "waiting_upload" then
+        elseif holdData.status == "waiting_upload" or holdData.status == "cancelled" then
             -- Timeout general si nunca llego el resultado
             local age = current_time - (holdData.timestamp or 0)
             if age > 180 then
                 api.message_send_text(hostName, message_type_error, hostName,
                     "Upload cancelado por timeout. Intente nuevamente.")
+                table.insert(expired, hostName)
+            end
+        elseif holdData.status == "game_active" and holdData.new_game_id then
+            -- Red de seguridad: si el lobby trackeado ya no existe y el evento
+            -- de destruccion nunca llego, soltar el hold igual.
+            local tracked = api.game_get_by_id(holdData.new_game_id)
+            if not tracked or not next(tracked) then
+                DEBUG("[UPLOAD] Hold liberado para: " .. hostName ..
+                      " (lobby " .. tostring(holdData.new_game_id) .. " ya no existe)")
                 table.insert(expired, hostName)
             end
         end
@@ -225,6 +235,14 @@ function upload_handle_host_exit(hostName, gameId)
         local gameName = holdData.game_name
         local mapPath  = holdData.map_path
         local slots    = holdData.slots_totales or 0
+        -- Id de una partida que ya exista con el mismo nombre antes de que el
+        -- bot cree la suya. Sirve para descartarla si hay que resolver el
+        -- lobby por nombre.
+        local prev_game_id = nil
+        local prev_game = api.game_get_by_name(gameName, CLIENTTAG_WAR3XP, game_type_all)
+        if prev_game and next(prev_game) then
+            prev_game_id = tonumber(prev_game.id)
+        end
         local assigned_bot = bot_assign_for_rehost(hostName)
 
         if assigned_bot then
@@ -239,6 +257,8 @@ function upload_handle_host_exit(hostName, gameId)
                 timestamp       = os.time(),
                 game_id_str     = holdData.game_id_str,
                 slots_totales   = slots,
+                prev_game_id    = prev_game_id,
+                orig_game_id    = holdData.game_id,
             }
         else
             api.message_send_text(hostName, message_type_error, hostName,
@@ -261,9 +281,25 @@ local function validate_game_creation()
         if holdData.status == "validating" and holdData.validation_time 
            and current_time >= holdData.validation_time then
 
-            local game = api.game_get_by_name(holdData.game_name, CLIENTTAG_WAR3XP, game_type_all)
+            -- El id del lobby lo fija handle_game_create al crearse. Solo se
+            -- resuelve por nombre si ese enganche no llego, y descartando una
+            -- partida previa que siga viva con el mismo nombre.
+            local game = nil
+            if holdData.pending_game_id then
+                game = api.game_get_by_id(holdData.pending_game_id)
+            else
+                local found = api.game_get_by_name(holdData.game_name, CLIENTTAG_WAR3XP, game_type_all)
+                -- Modo degradado: se descarta la partida previa y tambien el
+                -- lobby original del host. Si el candidato es uno de esos se
+                -- cancela, antes que anclar el hold a la equivocada.
+                if found and next(found)
+                   and tostring(found.id) ~= tostring(holdData.prev_game_id or "")
+                   and tostring(found.id) ~= tostring(holdData.orig_game_id or "") then
+                    game = found
+                end
+            end
 
-            if next(game) then
+            if game and next(game) then
                 api.message_send_text(hostName, message_type_info, hostName,
                     "Rehost ejecutado con exito. Bot " .. holdData.bot_name .. " recreo la partida.")
                 upload_holds[hostName].status    = "game_active"
@@ -276,6 +312,9 @@ local function validate_game_creation()
                 upload_holds[hostName].new_game_id = tonumber(game.id)
                 -- FIX SLOTS: pasar slots_totales para que no se intente leer .cfg
                 lobby_track_create(game.id, hostName, holdData.bot_name, holdData.game_name, holdData.slots_totales)
+            elseif current_time < (holdData.validation_time + UPLOAD_MONITOR.validation_window) then
+                -- El lobby del bot todavia puede estar creandose: reintentar en
+                -- el proximo tick en lugar de anclarse a otra partida.
             else
                 api.message_send_text(hostName, message_type_error, hostName,
                     "Partida cancelada, el mapa tiene un error de sistema.")

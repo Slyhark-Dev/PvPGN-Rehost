@@ -81,6 +81,53 @@ function verify_user_ip_in_server_status(account)
     return r and r.found == "1"
 end
 
+-- Libera el hold previo del usuario (rehost o upload) al pedir uno nuevo
+-- desde otra partida. Si el lobby del bot ya esta abierto lo cancela con unhost.
+-- Un hold de la misma partida (current_game_id) no se toca.
+-- Retorna false si el bot esta creando ese lobby en este momento.
+function release_previous_hold(username, current_game_id)
+    local rh = rehost_holds[username]
+    local uh = upload_holds[username]
+
+    local cur = tostring(current_game_id)
+    if rh and rh.game_id and tostring(rh.game_id) == cur then rh = nil end
+    if uh and uh.game_id and tostring(uh.game_id) == cur then uh = nil end
+
+    if (rh and rh.status == "validating") or (uh and uh.status == "validating") then
+        return false
+    end
+
+    local cancelled = false
+
+    if rh then
+        if rh.status == "game_active" and rh.bot_name then
+            api.message_send_text(rh.bot_name, message_type_whisper, nil, CONF_BOT_TRIGGER .. "unhost")
+            cancelled = true
+        end
+        local cfg_file = CONF_CFG_DIRECTORY .. username .. ".cfg"
+        if file_exists(cfg_file) then
+            os.remove(cfg_file)
+        end
+        rehost_holds[username] = nil
+        DEBUG("[REHOST] Hold previo liberado para: " .. username .. " (status " .. tostring(rh.status) .. ")")
+    end
+
+    if uh then
+        if uh.status == "game_active" and uh.bot_name then
+            api.message_send_text(uh.bot_name, message_type_whisper, nil, CONF_BOT_TRIGGER .. "unhost")
+            cancelled = true
+        end
+        release_upload_hold(username)
+        DEBUG("[UPLOAD] Hold previo liberado para: " .. username .. " (status " .. tostring(uh.status) .. ")")
+    end
+
+    if cancelled then
+        api.message_send_text(username, message_type_info, username, "Tu partida anterior fue cancelada.")
+    end
+
+    return true
+end
+
 -- /rehost
 function command_rehost(account, text)
     if not verify_user_ip_in_server_status(account) then
@@ -104,7 +151,12 @@ function command_rehost(account, text)
         api.message_send_text(account.name, message_type_error, account.name, "No tienes permitido usar este comando.")
         return -1
     end
-  
+
+    if not release_previous_hold(account.name, account.game_id) then
+        api.message_send_text(account.name, message_type_error, account.name, "Tu partida anterior aun se esta creando, espera unos segundos.")
+        return -1
+    end
+
     if bot_get_available_count() == 0 then
         api.message_send_text(account.name, message_type_error, account.name, "No hay bots disponibles para rehost en este momento.")
         return -1
@@ -174,6 +226,12 @@ function command_upload(account, text)
     -- Verificar que es el owner de la partida
     if game.owner ~= account.name then
         api.message_send_text(account.name, message_type_error, account.name, "No tienes permitido usar este comando.")
+        return -1
+    end
+
+    -- Liberar hold previo (rehost o upload) y cancelar su lobby si sigue abierto
+    if not release_previous_hold(account.name, account.game_id) then
+        api.message_send_text(account.name, message_type_error, account.name, "Tu partida anterior aun se esta creando, espera unos segundos.")
         return -1
     end
 

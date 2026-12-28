@@ -222,6 +222,15 @@ function bot_send_unhost_command(hostname)
         end
     end
     
+    -- Lobby creado por /upload: el bot queda en upload_holds
+    local cleanup_upload = false
+    if not assigned_bot and upload_holds and upload_holds[hostname] then
+        if upload_holds[hostname].bot_name then
+            assigned_bot = upload_holds[hostname].bot_name
+            cleanup_upload = true
+        end
+    end
+    
     if not assigned_bot then
         for bot_name, assignment_data in pairs(BOT_MANAGER.assigned_bots) do
             if assignment_data.hostname == hostname then
@@ -244,6 +253,10 @@ function bot_send_unhost_command(hostname)
             os.remove(cfg_file)
         end
         rehost_holds[hostname] = nil
+    end
+    
+    if cleanup_upload then
+        release_upload_hold(hostname)
     end
     
     if BOT_MANAGER.assigned_bots[assigned_bot] then

@@ -11,6 +11,32 @@ function handle_game_create(game)
     --for i,j in pairs(game) do
     --    api.message_send_text(game.owner, message_type_info, game.owner, i.." = "..j)
     --end
+
+    -- Asocia el lobby recien creado con el hold que lo espera. Es el unico
+    -- punto donde se conoce el id exacto del lobby que crea el bot.
+    -- Resolverlo despues por nombre puede devolver otra partida viva que se
+    -- llame igual, y el hold queda anclado a la equivocada.
+    if not game or not game.id or not game.name then return end
+
+    local new_id = tonumber(game.id)
+    if not new_id then return end
+
+    local function bind_pending(holds, tag)
+        if not holds then return end
+        for username, hold_data in pairs(holds) do
+            if hold_data.status == "validating"
+               and hold_data.game_name == game.name
+               and not hold_data.pending_game_id then
+                hold_data.pending_game_id = new_id
+                DEBUG("[" .. tag .. "] Lobby " .. tostring(new_id) ..
+                      " asociado a " .. username ..
+                      " (owner " .. tostring(game.owner) .. ")")
+            end
+        end
+    end
+
+    bind_pending(upload_holds, "UPLOAD")
+    bind_pending(rehost_holds, "REHOST")
 end
 
 -- Global function to handle user join to game
